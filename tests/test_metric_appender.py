@@ -2,6 +2,7 @@
 import unittest
 import sqlite3
 import tempfile
+import pandas
 
 from datetime import date
 from pathlib import Path
@@ -12,6 +13,9 @@ from ingestion.metric_appender import (
     calculate_expected_rate,
     verify_float,
 )
+from ingestion.payroll_parser import parse_data
+from ingestion.staff_info_formatter import warn_about_unmatched_names
+from ui.signals import log_msg_bus
 
 
 class TestMetricAppender(unittest.TestCase):
@@ -425,6 +429,73 @@ class TestMetricAppender(unittest.TestCase):
 
         self.assertEqual(metrics["expected_rate"], 0)
         self.assertEqual(metrics["effective_hours"], 0)
+
+
+class TestImportWarnings(unittest.TestCase):
+    """Problems that would save wrong hours must be reported."""
+
+    CONFIG = {
+        "Join Date": "2020-01-01", "Leave Date": None,
+        "R1 Date": "2024-04-01", "R1 Rate": 10,
+        "R2 Date": None, "R2 Rate": None,
+        "R3 Date": None, "R3 Rate": None,
+    }
+
+    def setUp(self):
+        self.messages = []
+        log_msg_bus.log_requested.connect(self.collect)
+
+    def tearDown(self):
+        log_msg_bus.log_requested.disconnect(self.collect)
+
+    def collect(self, _colour, message):
+        self.messages.append(message)
+
+    def run_metrics(self, end_date, pay=1000):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            path = Path(temp_dir) / "test.db"
+            connection = sqlite3.connect(path)
+            connection.execute(
+                "CREATE TABLE payroll_months (cutoff_date TEXT)"
+            )
+            connection.commit()
+            connection.close()
+            append_metrics(
+                {"Jo": [dict(self.CONFIG), {"Total Payments": pay}]},
+                end_date,
+                str(path),
+            )
+        return " ".join(self.messages)
+
+    def test_pay_without_rate_warns(self):
+        self.assertIn("no pay rate", self.run_metrics(date(2024, 3, 31)))
+
+    def test_rate_starting_mid_period_warns(self):
+        self.assertIn("too high", self.run_metrics(date(2024, 4, 15)))
+
+    def test_valid_rate_or_zero_pay_does_not_warn(self):
+        self.assertEqual(self.run_metrics(date(2024, 4, 30)), "")
+        self.assertEqual(self.run_metrics(date(2024, 3, 31), pay=0), "")
+
+    def test_unmatched_and_duplicate_names_warn(self):
+        hourly = pandas.DataFrame({"Employee": ["Al ", "Bo", "Bo"]})
+        pay = pandas.DataFrame({
+            "Employee": ["Al", "Bo", "Bo", "Cy", "Total"],
+            "Total Payments": [1, 2, 3, 900, 906],
+        })
+        warn_about_unmatched_names(hourly, pay)
+        self.assertEqual(len(self.messages), 2)
+        self.assertIn("Cy: paid £900", self.messages[0])
+        self.assertIn("Bo: appears more than once", self.messages[1])
+
+    def test_duplicate_staff_sheet_name_is_rejected(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            path = Path(temp_dir) / "staff.xlsx"
+            pandas.DataFrame({"Employee": ["Al", "Al"]}).to_excel(
+                path, index=False
+            )
+            with self.assertRaisesRegex(ValueError, "more than once"):
+                parse_data((pandas.DataFrame(), None), path)
 
 
 if __name__ == "__main__":

@@ -31,8 +31,12 @@ def parse_data(
     for _, row in staff_config.iterrows():
         name = str(row["Employee"]).strip()
 
-        if name not in staff_dict:
-            staff_dict[name] = []
+        if name in staff_dict:
+            raise ValueError(
+                f"{name} appears more than once on the staff sheet."
+            )
+
+        staff_dict[name] = []
 
         # [0] = config row
         staff_dict[name].append(row)
@@ -47,7 +51,10 @@ def parse_data(
         )
         # Ignore payroll employees not in config
         if name not in staff_dict:
-            log_msg_bus.warning(f"{name}: Is on Payroll. Not on staff sheet")
+            log_msg_bus.critical(
+                f"{name}: paid £{row['Total Payments']} but not on the "
+                "staff sheet. NOT imported."
+            )
             continue
 
         # [1] = payroll row

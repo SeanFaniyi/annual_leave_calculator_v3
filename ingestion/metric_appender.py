@@ -4,11 +4,11 @@ import sqlite3
 
 import pandas
 
+from database.month_handler import get_database_path
+from ui.signals import log_msg_bus
 
-DB_PATH = "database/payroll.db"
 
-
-def append_metrics(staff_dict, payroll_end_date, db_path=DB_PATH):
+def append_metrics(staff_dict, payroll_end_date, db_path=None):
     """
     Calculate payroll metrics for each employee and append them
     to their existing employee records.
@@ -55,6 +55,15 @@ def append_metrics(staff_dict, payroll_end_date, db_path=DB_PATH):
         total_pay = verify_float(payroll_data["Total Payments"])
         normal_pay = total_pay - holiday_pay
 
+        warn_about_rate(
+            employee_name,
+            employee_config,
+            total_pay,
+            expected_rate,
+            period_start,
+            period_end
+        )
+
         # Convert normal pay into effective hours.
         # If the expected rate is zero, avoid dividing by zero.
         try:
@@ -76,7 +85,7 @@ def append_metrics(staff_dict, payroll_end_date, db_path=DB_PATH):
     return staff_dict
 
 
-def determine_payroll_period(payroll_end_date, db_path=DB_PATH):
+def determine_payroll_period(payroll_end_date, db_path=None):
     """
     Determine the start and end dates for the payroll period.
 
@@ -86,6 +95,10 @@ def determine_payroll_period(payroll_end_date, db_path=DB_PATH):
 
     If no earlier cutoff exists, assume a 30-day period.
     """
+
+    # Use the same database that the month will be saved to.
+    if db_path is None:
+        db_path = get_database_path()
 
     connection = sqlite3.connect(db_path)
     cursor = connection.cursor()
@@ -120,6 +133,47 @@ def determine_payroll_period(payroll_end_date, db_path=DB_PATH):
         period_start = previous_cutoff_date + timedelta(days=1)
 
     return period_start, payroll_end_date
+
+
+def warn_about_rate(
+    employee_name,
+    config,
+    total_pay,
+    expected_rate,
+    period_start,
+    period_end
+):
+    """Warn when pay cannot be converted into hours correctly."""
+
+    if total_pay == 0:
+        return
+
+    if expected_rate == 0:
+        log_msg_bus.critical(
+            f"{employee_name}: paid £{total_pay:,.2f} but has no pay rate "
+            f"for {period_start} to {period_end}. This will save as "
+            "0 hours. Check their rates, join date and leave date."
+        )
+        return
+
+    rate_dates = [
+        pandas.to_datetime(config[f"R{number} Date"]).date()
+        for number in range(1, 4)
+        if not pandas.isna(config[f"R{number} Date"])
+        and not pandas.isna(config[f"R{number} Rate"])
+    ]
+
+    first_paid_day = max(
+        period_start,
+        pandas.to_datetime(config["Join Date"]).date()
+    )
+
+    # Days before the first rate count as £0, which inflates the hours.
+    if min(rate_dates) > first_paid_day:
+        log_msg_bus.critical(
+            f"{employee_name}: first pay rate starts {min(rate_dates)}, "
+            f"after {first_paid_day}. Their hours will be too high."
+        )
 
 
 def calculate_expected_rate(config, period_start, period_end):

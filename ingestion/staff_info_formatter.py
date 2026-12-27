@@ -4,6 +4,7 @@ from pathlib import Path
 from openpyxl import load_workbook
 
 from config.settings import FILE_PATH as file_path
+from ui.signals import log_msg_bus
 
 
 def load_staff_info(file_path) -> pandas.DataFrame:
@@ -115,6 +116,46 @@ def read_payroll_month(file_path):
         )
 
 
+def warn_about_unmatched_names(hourly_df, pay_df):
+    """
+    Warn about names the import will drop or mix up.
+
+    Only employees in both files are imported, and each name must be unique.
+    """
+
+    def names(df):
+        cleaned = df["Employee"].dropna().astype(str).str.strip()
+        return cleaned[~cleaned.str.lower().isin(["", "total"])]
+
+    hourly_names = names(hourly_df)
+    pay_names = names(pay_df)
+
+    for index, name in pay_names.items():
+        if name not in set(hourly_names):
+            log_msg_bus.critical(
+                f"{name}: paid £{pay_df.loc[index, 'Total Payments']} but "
+                "missing from the hourly file. NOT imported."
+            )
+
+    for name in hourly_names:
+        if name not in set(pay_names):
+            log_msg_bus.critical(
+                f"{name}: in the hourly file but missing from the main "
+                "file. NOT imported."
+            )
+
+    duplicates = (
+        set(hourly_names[hourly_names.duplicated()])
+        | set(pay_names[pay_names.duplicated()])
+    )
+
+    for name in sorted(duplicates):
+        log_msg_bus.critical(
+            f"{name}: appears more than once on payroll. Do not stage this "
+            "month: they would save as one person with 0 hours."
+        )
+
+
 def load_monthly_records(HOUR_FILE, PAY_FILE):
     """
     Load monthly payroll records from CSV or XLSX files
@@ -126,6 +167,14 @@ def load_monthly_records(HOUR_FILE, PAY_FILE):
 
     pay_df = read_payroll_file(PAY_FILE)
     pay_df.columns = pay_df.columns.str.strip()
+
+    warn_about_unmatched_names(hourly_df, pay_df)
+
+    # Stray spaces must not stop the two files matching.
+    for df in (hourly_df, pay_df):
+        df["Employee"] = df["Employee"].map(
+            lambda name: name.strip() if isinstance(name, str) else name
+        )
 
     merged_df = pandas.merge(
         hourly_df,

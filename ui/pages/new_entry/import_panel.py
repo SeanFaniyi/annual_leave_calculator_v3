@@ -189,9 +189,19 @@ class ImportPanel(QFrame):
 
 
     
+    def clear_staged_month(self):
+        """Forget any loaded month so it cannot be saved by mistake."""
+        self.staff_dict = None
+        self.payroll_end_date = None
+        self.confirm_button.setEnabled(False)
+        self.confirm_button.setStyleSheet("")
+        log_msg_bus.preview_requested.emit({})
+
     def start_import(self):
+        self.clear_staged_month()
+
         try:
-            self.payroll_end_date = date(
+            payroll_end_date = date(
                 int(self.year_combo.currentText()),
                 self.month_combo.currentIndex() + 1,
                 int(self.day_combo.currentText())
@@ -204,14 +214,18 @@ class ImportPanel(QFrame):
                 self.config["basic_path"]
             )
 
-            self.staff_dict = payroll_parser.parse_data(
+            staff_dict = payroll_parser.parse_data(
                 records
             )
 
-            self.staff_dict = metric_appender.append_metrics(
-                self.staff_dict,
-                self.payroll_end_date
+            staff_dict = metric_appender.append_metrics(
+                staff_dict,
+                payroll_end_date
             )
+
+            # Only keep the month once every step has worked.
+            self.staff_dict = staff_dict
+            self.payroll_end_date = payroll_end_date
 
             log_msg_bus.preview_requested.emit(self.staff_dict)
             self.confirm_button.setStyleSheet("background-color: green")

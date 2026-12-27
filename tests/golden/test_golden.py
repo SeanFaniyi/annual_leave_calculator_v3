@@ -407,6 +407,30 @@ class GoldenCalculationTests(unittest.TestCase):
             100.0,
         )
 
+    def test_holiday_taken_last_year_does_not_reduce_entitlement(self):
+        """Using a full year's leave must not lower next year's entitlement."""
+        name = "Used all leave last year"
+
+        self.employees = [
+            scenarios.employee(name, date(2024, 4, 1), 20)
+        ]
+
+        paid_hours = 20 * 365 / 7
+
+        self.records = [
+            self.payroll_record(
+                name, 2025, paid_hours - 112, holiday_hours=112
+            ),
+        ]
+
+        results, _ = self.calculate()
+        result = self.find_result(results, name)
+
+        self.assertAlmostEqual(
+            result["effective_average_weekly_hours"], 20.0
+        )
+        self.assertAlmostEqual(result["tracker_entitlement_hours"], 112.0)
+
     def test_april_first_starter_uses_snapshot_with_unpaid_weeks(self):
         """
         An employee starting exactly on 1 April qualifies for the snapshot.

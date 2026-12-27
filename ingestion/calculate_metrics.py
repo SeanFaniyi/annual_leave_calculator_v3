@@ -414,6 +414,7 @@ def calculate_employee_ytd_results(
         )
 
         reference_fy_effective_hours = 0.0
+        reference_fy_holiday_hours = 0.0
         calculation_fy_effective_hours = 0.0
         estimated_holiday_taken_hours = 0.0
 
@@ -434,6 +435,10 @@ def calculate_employee_ytd_results(
 
                 reference_fy_effective_hours += (
                     payroll_record["normal_effective_hours"]
+                )
+
+                reference_fy_holiday_hours += (
+                    payroll_record["estimated_holiday_hours"]
                 )
 
             if payroll_fy_start_year == calculation_fy_start.year:
@@ -459,7 +464,14 @@ def calculate_employee_ytd_results(
                 days_employed_in_reference_fy / 7
             )
 
-            hours_for_average = reference_fy_effective_hours
+            # Holiday weeks stay in the averaging period, so holiday hours
+            # must be counted too. Otherwise taking leave lowers next
+            # year's entitlement. The 12.07% accrual still uses worked
+            # hours only.
+            hours_for_average = (
+                reference_fy_effective_hours
+                + reference_fy_holiday_hours
+            )
 
         else:
 
@@ -474,7 +486,10 @@ def calculate_employee_ytd_results(
                 days_in_average_period / 7
             )
 
-            hours_for_average = calculation_fy_effective_hours
+            hours_for_average = (
+                calculation_fy_effective_hours
+                + estimated_holiday_taken_hours
+            )
 
         effective_average_weekly_hours = (
             hours_for_average / weeks_in_average_period
