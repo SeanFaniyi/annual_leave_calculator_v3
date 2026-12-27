@@ -1,0 +1,431 @@
+
+import unittest
+import sqlite3
+import tempfile
+
+from datetime import date
+from pathlib import Path
+
+from ingestion.metric_appender import (
+    append_metrics,
+    determine_payroll_period,
+    calculate_expected_rate,
+    verify_float,
+)
+
+
+class TestMetricAppender(unittest.TestCase):
+
+    # ---------------------------------------------------------
+    # Shared test helpers
+    # ---------------------------------------------------------
+
+    def create_database(self, database_path):
+        """Create the payroll_months table used by the tests."""
+
+        connection = sqlite3.connect(database_path)
+
+        connection.execute("""
+            CREATE TABLE payroll_months (
+                cutoff_date TEXT
+            )
+        """)
+
+        connection.commit()
+        connection.close()
+
+    def create_employee_config(
+        self,
+        join_date="2024-01-01",
+        leave_date=None,
+        r1_date="2024-01-01",
+        r1_rate=10,
+        r2_date=None,
+        r2_rate=None,
+        r3_date=None,
+        r3_rate=None
+    ):
+        """Create a configuration record with up to three hourly rates."""
+
+        return {
+            "Join Date": join_date,
+            "Leave Date": leave_date,
+            "R1 Date": r1_date,
+            "R1 Rate": r1_rate,
+            "R2 Date": r2_date,
+            "R2 Rate": r2_rate,
+            "R3 Date": r3_date,
+            "R3 Rate": r3_rate,
+        }
+
+    # ---------------------------------------------------------
+    # 1. determine_payroll_period()
+    # ---------------------------------------------------------
+
+    def test_first_payroll_import_uses_30_day_period(self):
+        """Without a previous import, the period should cover 30 days."""
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            database_path = Path(temp_dir) / "test.db"
+            self.create_database(database_path)
+
+            period_start, period_end = determine_payroll_period(
+                date(2024, 1, 31),
+                str(database_path)
+            )
+
+        self.assertEqual(period_start, date(2024, 1, 2))
+        self.assertEqual(period_end, date(2024, 1, 31))
+
+    def test_next_payroll_period_starts_after_previous_cutoff(self):
+        """A new period should start the day after the last cutoff."""
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            database_path = Path(temp_dir) / "test.db"
+            self.create_database(database_path)
+
+            connection = sqlite3.connect(database_path)
+            connection.execute(
+                "INSERT INTO payroll_months (cutoff_date) VALUES (?)",
+                ("2024-01-31",)
+            )
+            connection.commit()
+            connection.close()
+
+            period_start, period_end = determine_payroll_period(
+                date(2024, 2, 29),
+                str(database_path)
+            )
+
+        self.assertEqual(period_start, date(2024, 2, 1))
+        self.assertEqual(period_end, date(2024, 2, 29))
+
+    def test_historical_import_ignores_later_cutoffs(self):
+        """A later stored month must not be used for an earlier import."""
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            database_path = Path(temp_dir) / "test.db"
+            self.create_database(database_path)
+
+            connection = sqlite3.connect(database_path)
+            connection.executemany(
+                "INSERT INTO payroll_months (cutoff_date) VALUES (?)",
+                [
+                    ("2026-04-02",),
+                    ("2026-05-02",),
+                    ("2026-06-02",),
+                ]
+            )
+            connection.commit()
+            connection.close()
+
+            # Import May even though June is already in the database.
+            period_start, period_end = determine_payroll_period(
+                date(2026, 5, 2),
+                str(database_path)
+            )
+
+        self.assertEqual(period_start, date(2026, 4, 3))
+        self.assertEqual(period_end, date(2026, 5, 2))
+
+    def test_import_with_no_earlier_cutoff_uses_30_day_period(self):
+        """Future cutoffs must not prevent first-period fallback."""
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            database_path = Path(temp_dir) / "test.db"
+            self.create_database(database_path)
+
+            connection = sqlite3.connect(database_path)
+            connection.execute(
+                "INSERT INTO payroll_months (cutoff_date) VALUES (?)",
+                ("2026-06-02",)
+            )
+            connection.commit()
+            connection.close()
+
+            period_start, period_end = determine_payroll_period(
+                date(2026, 5, 2),
+                str(database_path)
+            )
+
+        self.assertEqual(period_start, date(2026, 4, 3))
+        self.assertEqual(period_end, date(2026, 5, 2))
+
+    # ---------------------------------------------------------
+    # 2. calculate_expected_rate()
+    # ---------------------------------------------------------
+
+    def test_single_rate_returns_that_rate(self):
+        """An employee with one valid rate should use that rate."""
+
+        config = self.create_employee_config(r1_rate=12)
+
+        result = calculate_expected_rate(
+            config,
+            date(2024, 1, 1),
+            date(2024, 1, 31)
+        )
+
+        self.assertEqual(result, 12)
+
+    def test_promotion_during_period_returns_weighted_average(self):
+        """A rate change halfway through the period should be weighted."""
+
+        config = self.create_employee_config(
+            r1_date="2024-01-01",
+            r1_rate=10,
+            r2_date="2024-01-06",
+            r2_rate=20
+        )
+
+        result = calculate_expected_rate(
+            config,
+            date(2024, 1, 1),
+            date(2024, 1, 10)
+        )
+
+        # Five days at £10 and five days at £20.
+        self.assertEqual(result, 15)
+
+    def test_employee_joining_after_period_returns_zero(self):
+        """An employee who has not joined yet should have no expected rate."""
+
+        config = self.create_employee_config(
+            join_date="2024-02-01"
+        )
+
+        result = calculate_expected_rate(
+            config,
+            date(2024, 1, 1),
+            date(2024, 1, 31)
+        )
+
+        self.assertEqual(result, 0)
+
+    def test_missing_rates_returns_zero(self):
+        """Without any valid rate entries, the expected rate is zero."""
+
+        config = self.create_employee_config(
+            r1_date=None,
+            r1_rate=None,
+            r2_date=None,
+            r2_rate=None,
+            r3_date=None,
+            r3_rate=None
+        )
+
+        result = calculate_expected_rate(
+            config,
+            date(2024, 1, 1),
+            date(2024, 1, 31)
+        )
+
+        self.assertEqual(result, 0)
+
+    def test_leave_date_is_included_in_employment_period(self):
+        """The employee's final employed day is included in the rate average."""
+
+        config = self.create_employee_config(
+            leave_date="2024-01-05",
+            r1_date="2024-01-01",
+            r1_rate=10,
+            r2_date="2024-01-06",
+            r2_rate=20
+        )
+
+        result = calculate_expected_rate(
+            config,
+            date(2024, 1, 1),
+            date(2024, 1, 10)
+        )
+
+        # The employee leaves on 5 January, before the £20 rate begins.
+        self.assertEqual(result, 10)
+
+    def test_employee_leaving_before_period_returns_zero(self):
+        """An employee who left before the period has no expected rate."""
+
+        config = self.create_employee_config(
+            leave_date="2023-12-31"
+        )
+
+        result = calculate_expected_rate(
+            config,
+            date(2024, 1, 1),
+            date(2024, 1, 31)
+        )
+
+        self.assertEqual(result, 0)
+
+    def test_future_leave_date_does_not_reduce_current_period(self):
+        """A future leaving date does not shorten an earlier payroll period."""
+
+        config = self.create_employee_config(
+            leave_date="2024-02-15",
+            r1_date="2024-01-01",
+            r1_rate=10,
+            r2_date="2024-01-06",
+            r2_rate=20
+        )
+
+        result = calculate_expected_rate(
+            config,
+            date(2024, 1, 1),
+            date(2024, 1, 10)
+        )
+
+        self.assertEqual(result, 15)
+
+    def test_employee_joining_partway_through_period(self):
+        """Only days from the employee's join date should be counted."""
+
+        config = self.create_employee_config(
+            join_date="2024-01-06",
+            r1_date="2024-01-01",
+            r1_rate=20
+        )
+
+        result = calculate_expected_rate(
+            config,
+            date(2024, 1, 1),
+            date(2024, 1, 10)
+        )
+
+        self.assertEqual(result, 20)
+
+    # ---------------------------------------------------------
+    # 3. verify_float()
+    # ---------------------------------------------------------
+
+    def test_valid_number_is_converted_to_float(self):
+        """A numeric string should become a float."""
+
+        self.assertEqual(verify_float("14.50"), 14.5)
+
+    def test_integer_is_converted_to_float(self):
+        """An integer should also become a float."""
+
+        result = verify_float(15)
+
+        self.assertEqual(result, 15.0)
+        self.assertIsInstance(result, float)
+
+    def test_blank_string_returns_zero(self):
+        """A blank string should be treated as zero."""
+
+        self.assertEqual(verify_float(""), 0)
+
+    def test_whitespace_string_returns_zero(self):
+        """A string containing only spaces should be treated as zero."""
+
+        self.assertEqual(verify_float("   "), 0)
+
+    def test_missing_value_returns_zero(self):
+        """A missing value should be treated as zero."""
+
+        self.assertEqual(verify_float(None), 0)
+
+    def test_nan_returns_zero(self):
+        """A NaN value should be treated as zero."""
+
+        self.assertEqual(verify_float(float("nan")), 0)
+
+    def test_non_numeric_string_raises_error(self):
+        """An unrecognisable value should not silently become zero."""
+
+        with self.assertRaises(ValueError):
+            verify_float("not a number")
+
+    # ---------------------------------------------------------
+    # 4. append_metrics()
+    # ---------------------------------------------------------
+
+    def test_employee_receives_correct_calculated_metrics(self):
+        """Valid employee data should receive a metrics record."""
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            database_path = Path(temp_dir) / "test.db"
+            self.create_database(database_path)
+
+            employees = {
+                "John Smith": [
+                    self.create_employee_config(),
+                    {
+                        "Total Payments": 1100,
+                        "Holiday (R1) Pay": 100
+                    }
+                ]
+            }
+
+            result = append_metrics(
+                employees,
+                date(2024, 1, 31),
+                str(database_path)
+            )
+
+        metrics = result["John Smith"][2]
+
+        self.assertEqual(metrics["expected_rate"], 10)
+        self.assertEqual(metrics["holiday_pay"], 100)
+        self.assertEqual(metrics["normal_pay"], 1000)
+        self.assertEqual(metrics["effective_hours"], 100)
+
+    def test_employee_without_payroll_data_is_skipped(self):
+        """An employee without both input records should not be processed."""
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            database_path = Path(temp_dir) / "test.db"
+            self.create_database(database_path)
+
+            employees = {
+                "John Smith": [
+                    self.create_employee_config()
+                ]
+            }
+
+            result = append_metrics(
+                employees,
+                date(2024, 1, 31),
+                str(database_path)
+            )
+
+        self.assertEqual(len(result["John Smith"]), 1)
+
+    def test_zero_expected_rate_does_not_cause_division_error(self):
+        """If the expected rate is zero, effective hours should be zero."""
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            database_path = Path(temp_dir) / "test.db"
+            self.create_database(database_path)
+
+            employees = {
+                "John Smith": [
+                    self.create_employee_config(
+                        r1_date=None,
+                        r1_rate=None,
+                        r2_date=None,
+                        r2_rate=None,
+                        r3_date=None,
+                        r3_rate=None
+                    ),
+                    {
+                        "Total Payments": 1000,
+                        "Holiday (R1) Pay": 0
+                    }
+                ]
+            }
+
+            result = append_metrics(
+                employees,
+                date(2024, 1, 31),
+                str(database_path)
+            )
+
+        metrics = result["John Smith"][2]
+
+        self.assertEqual(metrics["expected_rate"], 0)
+        self.assertEqual(metrics["effective_hours"], 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

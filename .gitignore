@@ -1,0 +1,15 @@
+# Python
+.venv/
+__pycache__/
+*.pyc
+
+# Office lock files
+~$*
+.~lock.*
+
+# Databases, exports and staff details (never upload)
+*.db
+outputs/
+config/staff_information.xlsx
+config/special_cases.xlsx
+debug.csv
