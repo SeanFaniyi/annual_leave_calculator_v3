@@ -1,5 +1,7 @@
 from PyQt6.QtWidgets import QFrame, QLabel, QHBoxLayout
 
+from config import settings
+
 
 class StatusBar(QFrame):
 
@@ -21,15 +23,20 @@ class StatusBar(QFrame):
 
         layout.addStretch()
 
-        self.database_label = QLabel(
-            "Database: leave_calculator.db"
-        )
+        # Same setting the calculation uses to choose its data.
+        if settings.DEBUG_MODE:
+            text, color, database = "● TEST DATA", "#d35400", "tests/test.db"
+        else:
+            text, color, database = (
+                "● REAL DATA", "green", "database/payroll.db"
+            )
+
+        self.database_label = QLabel(f"Database: {database}")
+        self.database_label.setStyleSheet("border:none;")
         layout.addWidget(self.database_label)
 
-        self.connection_label = QLabel("● Connected")
-        self.connection_label.setStyleSheet("""
-        color:green;
-        border:none;
-        """)
-
-        layout.addWidget(self.connection_label)
+        self.mode_label = QLabel(text)
+        self.mode_label.setStyleSheet(
+            f"color:{color}; font-weight:bold; border:none;"
+        )
+        layout.addWidget(self.mode_label)

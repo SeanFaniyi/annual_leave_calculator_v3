@@ -16,7 +16,7 @@ from ui.signals import log_msg_bus
 from .exporter import export_ytd_workbooks
 from .period_panel import PeriodPanel
 from .preview_panel import PreviewPanel
-from .status_bar import StatusBar
+from ..new_entry.status_bar import StatusBar
 
 
 class YearToDatePage(QFrame):
@@ -58,7 +58,6 @@ class YearToDatePage(QFrame):
         self.period_panel.calculate_button.setEnabled(False)
         self.period_panel.export_button.setEnabled(False)
 
-        self.status_bar.status_label.setText("Calculating...")
         self.preview_panel.ytd_table.setRowCount(0)
 
         # Invalidate previous results before starting a new calculation.
@@ -109,12 +108,6 @@ class YearToDatePage(QFrame):
                         f'({excluded["start_date"]} to {end_date})'
                     )
 
-            self.status_bar.status_label.setText(
-                f"Calculation complete — {len(self.employee_results)} employees"
-            )
-            database_label = "tests/test.db" if self.debug_mode else "database/payroll.db"
-            self.status_bar.database_label.setText(f"Database: {database_label}")
-
             self.period_panel.export_button.setEnabled(True)
             self.period_panel.export_button.setToolTip(
                 "Export the displayed calculation to Excel."
@@ -127,7 +120,6 @@ class YearToDatePage(QFrame):
             self.selected_cutoff_date = None
 
             log_msg_bus.critical(f"YTD calculation failed: {error}")
-            self.status_bar.status_label.setText("Calculation failed")
 
         finally:
             self.period_panel.calculate_button.setEnabled(True)

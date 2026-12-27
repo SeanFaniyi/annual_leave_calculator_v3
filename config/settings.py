@@ -15,7 +15,7 @@ def getFilePath(TEST_INFO_SHEET):
 
 # False = live staff sheet and live database.
 # True  = test staff sheet and test database.
-DEBUG_MODE = False
+DEBUG_MODE = True
 FILE_PATH = getFilePath(TEST_INFO_SHEET=DEBUG_MODE)
 
 
