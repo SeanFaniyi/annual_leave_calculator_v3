@@ -7,9 +7,12 @@ __pycache__/
 ~$*
 .~lock.*
 
-# Databases, exports and staff details (never upload)
+# Databases and exports (never upload)
 *.db
 outputs/
-config/staff_information.xlsx
-config/special_cases.xlsx
 debug.csv
+
+# Built app
+build/
+release/
+*.exe

@@ -18,14 +18,13 @@ import math
 import sqlite3
 from contextlib import closing
 from datetime import date, datetime, timedelta
-from pathlib import Path
 
 from openpyxl import load_workbook
 from ingestion.staff_info_loader import load_employee_data
 from config import settings
 
 
-PROJECT_ROOT = Path(__file__).resolve().parent.parent
+PROJECT_ROOT = settings.BASE_DIR
 TEST_DATABASE_PATH = PROJECT_ROOT / "tests" / "test.db"
 REAL_DATABASE_PATH = PROJECT_ROOT / "database" / "payroll.db"
 SPECIAL_CASES_FILE = PROJECT_ROOT / "config" / "special_cases.xlsx"

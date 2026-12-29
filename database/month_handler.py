@@ -11,9 +11,8 @@ from datetime import date
 
 
 
-BASE_DIR = Path(__file__).resolve().parent.parent
-TEST_DATABASE_PATH = BASE_DIR / "tests" / "test.db"
-REAL_DATABASE_PATH = BASE_DIR / "database" / "payroll.db"
+TEST_DATABASE_PATH = settings.BASE_DIR / "tests" / "test.db"
+REAL_DATABASE_PATH = settings.BASE_DIR / "database" / "payroll.db"
 
 
 def get_database_path():

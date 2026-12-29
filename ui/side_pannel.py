@@ -6,6 +6,8 @@ from PyQt6.QtWidgets import (
 )
 from PyQt6.QtCore import pyqtSignal
 
+from config import settings
+
 
 class SidePanel(QFrame):
 
@@ -44,6 +46,10 @@ class SidePanel(QFrame):
             button.page_requested.connect(
                 self.page_requested.emit
             )
+
+            # The tests need Python, so they cannot run from the .exe.
+            if text == "Engine Tests" and settings.IS_EXE:
+                button.hide()
 
             self.buttons.append(button)
 

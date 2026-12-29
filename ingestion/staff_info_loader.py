@@ -2,12 +2,12 @@
 
 import json
 from datetime import date, datetime
-from pathlib import Path
 
 from openpyxl import load_workbook
 
+from config.settings import BASE_DIR
 
-BASE_DIR = Path(__file__).resolve().parent.parent
+
 TEST_JSON_PATH = BASE_DIR / "tests" / "test_employee_info.json"
 STAFF_INFO_PATH = BASE_DIR / "config" / "staff_information.xlsx"
 
