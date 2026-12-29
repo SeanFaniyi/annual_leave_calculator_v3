@@ -1,76 +1,82 @@
-
 {
   "sections": [
     {
-      "category": "Getting Started",
+      "category": "Every Month",
       "questions": [
         {
-          "question": "What is this application for?",
-          "answer": "The application stores payroll-period information and uses it to calculate and track annual leave entitlement. It includes workflows for entering payroll data, maintaining the payroll database, calculating year-to-date results and running engine tests."
+          "question": "How do I add a month?",
+          "answer": "1. Update the staff sheet: starters, leavers and pay rises.\n2. New Entry: pick the payroll date and both Moneysoft files.\n3. Press Import Month and read the log.\n4. All good? Press Stage Month to save it."
         },
         {
-          "question": "What is the usual monthly workflow?",
-          "answer": [
-            "Import or enter the latest payroll information using New Entry.",
-            "Check the imported information before committing it to the database.",
-            "Use Calculate YTD to select the financial year and calculation cutoff, then review the employee results.",
-            "Use the results to track entitlement allocated and remaining. Keep the source payroll records so later calculations can use the required history."
-          ]
+          "question": "Which file is which?",
+          "answer": "Hourly File = the Moneysoft \"Hourly Details\" report.\nMain File = the \"Basic\" report."
+        },
+        {
+          "question": "What do the log colours mean?",
+          "answer": "Red: stop and fix it. The app will still let you save, so always read the log.\nOrange: no pay found for that person. Fine if they weren't paid.\nGreen: it worked."
+        },
+        {
+          "question": "How do I get the leave figures?",
+          "answer": "Calculate YTD: pick the year and date, press Calculate YTD, then Export Excel."
         }
       ]
     },
     {
-      "category": "Employee Information",
+      "category": "Staff Sheet",
       "questions": [
         {
-          "question": "Where does the application get employee details?",
-          "answer": "The staff_information.xlsx workbook is the source of employee information. It includes details such as join dates and leave dates used by the calculations. Keep this workbook up to date when employee information changes."
+          "question": "Where is it?",
+          "answer": "config/staff_information.xlsx. Names must match Moneysoft exactly."
         },
         {
-          "question": "How is an employee's Leave Date treated?",
-          "answer": "Leave Date is the employee's final day of employment and is inclusive. A blank Leave Date means the employee is still employed. Calculations include eligible days up to and including the Leave Date. A future Leave Date only affects a YTD calculation once the selected cutoff reaches that date."
+          "question": "How do I add a leaver?",
+          "answer": "Put their last day of employment in Leave Date. Don't delete them. Leave it blank for everyone else."
         },
         {
-          "question": "What happens if an employee has not left?",
-          "answer": "Leave the Leave Date cell blank in staff_information.xlsx. The loader represents a blank Leave Date as None, which the calculation logic treats as an employee with no recorded leaving date."
+          "question": "How do I add a pay rise?",
+          "answer": "Put the new rate and its start date in the next empty R column. Don't overwrite the old rate. All three full? Remove the oldest and move the others along."
+        },
+        {
+          "question": "How do I log sickness or maternity?",
+          "answer": "Add their name, dates and reason to config/special_cases.xlsx. They will be excluded that year, so work out their leave by hand."
         }
       ]
     },
     {
-      "category": "Year-to-Date Calculations",
+      "category": "The Figures",
       "questions": [
         {
-          "question": "What does the YTD calculation use?",
-          "answer": "The YTD workflow uses the selected financial year and a cutoff date. It uses the payroll history and employee information available to the engine to calculate the relevant entitlement and tracker values up to that point."
+          "question": "Which figure do I give leave from?",
+          "answer": "Accrued Remaining. It is Leave Accrued (12.07% of hours worked since 1 April) minus Leave Taken. Carry-over is separate."
         },
         {
-          "question": "Why does the application look at the previous financial year?",
-          "answer": "The previous financial year provides the reference-period information used to determine entitlement for the currently selected financial year. The selected cutoff controls how far into the current year the calculation runs."
+          "question": "What is Estimated Leave?",
+          "answer": "A guess based on a past full year. For planning only, never a promise. Staff with under 1 year don't get one."
         },
         {
-          "question": "Why might accrued holiday be greater than the contractual entitlement figure?",
-          "answer": "These figures can be based on different periods and serve different purposes. Contractual yearly entitlement may be based on a reference-period snapshot, while current-year accrued holiday is based on actual eligible hours in the current financial year. They should not automatically be treated as values where accrued holiday must always be less than or equal to the snapshot. The tracker rules determine which figure applies to the employee."
+          "question": "What is the 80% figure for?",
+          "answer": "A rough guide to how much staff with 1+ year can book ahead. New starters must earn leave first."
         },
         {
-          "question": "What is the difference between entitlement and remaining holiday?",
-          "answer": "Tracker entitlement is the amount the employee is currently being tracked against. Remaining holiday is calculated by subtracting the estimated holiday already taken from that tracker entitlement. The tracker basis depends on the employee's calculation type."
+          "question": "What is Contracted Minimum Leave?",
+          "answer": "Contracted weekly hours x 5.6, or less if they joined or left mid-year. Fixed-hours staff get this or Leave Accrued, whichever is higher, at year end or when they leave."
+        },
+        {
+          "question": "Why is someone missing?",
+          "answer": "Check the Excluded Employees sheet in the export. People who left before 1 April aren't listed."
         }
       ]
     },
     {
-      "category": "Testing & Troubleshooting",
+      "category": "Fixing Mistakes",
       "questions": [
         {
-          "question": "What does the Engine Tests page do?",
-          "answer": "The Engine Tests page runs the project's automated test suites in separate Python processes. It provides checks for the metric appender, YTD golden scenarios, staff information loader and full engine integration."
+          "question": "I saved the wrong month",
+          "answer": "Edit Database: pick the month, press Delete Selected Month, then import it again."
         },
         {
-          "question": "Will running the integration test change the live payroll database?",
-          "answer": "The integration test is intended to use the disposable tests/test.db database. It includes a safety check to ensure that the test database path is not the live database/payroll.db path. Do not remove or bypass that safety check."
-        },
-        {
-          "question": "What should I do if a test fails?",
-          "answer": "Read the failure message and identify whether it comes from the test expectation, the test data or the calculation itself. Do not simply remove an assertion to make a test pass. Check that the assertion is testing a relationship that should always be true for the relevant employee type and calculation period."
+          "question": "How do I restore a backup?",
+          "answer": "Backups are made before every save and delete.\n1. Close the app.\n2. Copy the one you want from database/backups into the database folder.\n3. Rename it payroll.db, replacing the old one."
         }
       ]
     }

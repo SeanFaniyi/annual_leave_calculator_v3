@@ -7,6 +7,13 @@ import pandas
 from datetime import date
 from pathlib import Path
 
+from database.backup import backup_database
+from database.month_handler import delete_month, get_all_months, save_month
+from ingestion.import_checks import (
+    parse_report_month,
+    warn_about_existing_month,
+    warn_about_wrong_month,
+)
 from ingestion.metric_appender import (
     append_metrics,
     determine_payroll_period,
@@ -14,7 +21,10 @@ from ingestion.metric_appender import (
     verify_float,
 )
 from ingestion.payroll_parser import parse_data
-from ingestion.staff_info_formatter import warn_about_unmatched_names
+from ingestion.staff_info_formatter import (
+    read_payroll_file,
+    warn_about_unmatched_names,
+)
 from ui.signals import log_msg_bus
 
 
@@ -487,6 +497,66 @@ class TestImportWarnings(unittest.TestCase):
         self.assertEqual(len(self.messages), 2)
         self.assertIn("Cy: paid £900", self.messages[0])
         self.assertIn("Bo: appears more than once", self.messages[1])
+
+    def test_every_employee_is_read_whatever_the_footer_length(self):
+        people = ["Al,10", "Bo,20", "Total Smith,25", "Cy,30"]
+        head = ["Co", "Summary", "Apr-26,", "Layout", " ,", "  Employee,Pay"]
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            for footer_rows in (0, 5, 31, 60):
+                lines = head + people + ["Total,85"] + [" ,x"] * footer_rows
+                csv_path = Path(temp_dir) / "report.csv"
+                csv_path.write_text("\n".join(lines), encoding="cp1252")
+
+                xlsx_path = Path(temp_dir) / "report.xlsx"
+                pandas.DataFrame(
+                    [line.split(",") for line in lines]
+                ).to_excel(xlsx_path, index=False, header=False)
+
+                for path in (csv_path, xlsx_path):
+                    names = read_payroll_file(path).iloc[:, 0].tolist()
+                    self.assertEqual(
+                        names, ["Al", "Bo", "Total Smith", "Cy"]
+                    )
+
+    def test_file_without_total_row_is_rejected(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            path = Path(temp_dir) / "report.csv"
+            path.write_text("a\nb\nc\nd\ne\nEmployee,Pay\nAl,10\n")
+            with self.assertRaisesRegex(ValueError, "No 'Total' row"):
+                read_payroll_file(path)
+
+    def test_report_month_formats(self):
+        for text in ("Apr-26", "2026-04-01 00:00:00", "April 2026"):
+            self.assertEqual(parse_report_month(text), (2026, 4))
+        self.assertIsNone(parse_report_month("nonsense"))
+
+    def test_wrong_month_warns(self):
+        warn_about_wrong_month("Apr-26", "Apr-26", date(2026, 4, 25))
+        self.assertEqual(self.messages, [])
+
+        warn_about_wrong_month("Apr-26", "May-26", date(2026, 4, 25))
+        self.assertEqual(len(self.messages), 1)
+        self.assertIn("Main file is for May 2026", self.messages[0])
+
+    def test_existing_month_warns_and_backup_keeps_it(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            path = Path(temp_dir) / "test.db"
+            self.assertIsNone(backup_database("before_save", path))
+
+            save_month({}, date(2026, 4, 25), path)
+            self.messages.clear()
+
+            warn_about_existing_month(date(2026, 5, 25), path)
+            self.assertEqual(self.messages, [])
+
+            warn_about_existing_month(date(2026, 4, 28), path)
+            self.assertIn("DUPLICATE MONTH", self.messages[0])
+
+            backup = backup_database("before_delete", path)
+            delete_month(1, path)
+            self.assertEqual(get_all_months(path), [])
+            self.assertEqual(len(get_all_months(backup)), 1)
 
     def test_duplicate_staff_sheet_name_is_rejected(self):
         with tempfile.TemporaryDirectory() as temp_dir:

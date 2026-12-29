@@ -1,317 +1,358 @@
+"""Excel export for the Calculate YTD page."""
 
-"""Excel exports for the Year To Date annual leave page."""
-
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
-import math
 
 from openpyxl import Workbook
-from openpyxl.styles import (
-    Alignment,
-    Border,
-    Font,
-    PatternFill,
-    Side,
-)
+from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
+
+from config import settings
+from ingestion.calculate_metrics import (
+    ANNUAL_HOLIDAY_WEEKS,
+    BOOK_AHEAD_SHARE,
+    HOLIDAY_ACCRUAL_RATE,
+)
 
 
 PURPLE = "5D2BA8"
+LIGHT_PURPLE = "8E6CC9"
+DARK_PURPLE = "3F176F"
 WHITE = "FFFFFF"
-ACCRUAL_FILL = "FCE4D6"
+GREY_TEXT = "444444"
 BORDER_GREY = "D9D9D9"
+LEAVER_FILL = "E7E6E6"
+
+HOURS = "0.0;[Red]-0.0;0.0"
+DATE = "dd mmm yyyy"
+BLANK = "-"
+
+# (heading, width)
+YTD_COLUMNS = [
+    ("Employee", 24),
+    ("Start Date", 13),
+    ("Leave Date", 13),
+    ("Contracted Weekly Hours", 13),
+    ("Contracted Minimum Leave (hrs)", 15),
+    ("Based On", 16),
+    ("Hours Worked (12 months)", 13),
+    ("Average Weekly Hours", 12),
+    ("Estimated Leave (hrs)", 12),
+    ("80% Of Estimated Leave (hrs)", 14),
+    ("Hours Worked So Far", 13),
+    ("Average Weekly Hours", 12),
+    ("Leave Accrued (hrs)", 12),
+    ("Leave Taken (hrs)", 12),
+    ("Accrued Remaining (hrs)", 13),
+    ("Carry-over (hrs)", 13),
+]
+
+ESTIMATE_COLUMNS = [
+    ("Employee", 24),
+    ("Start Date", 14),
+    ("Based On", 18),
+    ("Hours Worked (12 months)", 16),
+    ("Holiday Taken (hrs)", 14),
+    ("Average Weekly Hours", 14),
+    ("Estimated Leave (hrs)", 14),
+    ("80% Of Estimated Leave (hrs)", 16),
+]
+
+EXCLUDED_COLUMNS = [
+    ("Employee", 24),
+    ("Exclusion Reason", 40),
+    ("Start Date", 16),
+    ("End Date", 16),
+]
 
 
-def round_up_to_half_hour(value):
-    """Match the calculation engine's display rounding."""
-    return math.ceil(round(float(value or 0), 8) * 2) / 2
+def _font(**options):
+    return Font(name="Arial", **{"size": 10, **options})
 
 
-def _hours(value):
-    return round_up_to_half_hour(value)
+def _blank_if_none(value):
+    return BLANK if value is None else value
 
 
-def _style_title(cell):
-    cell.font = Font(
-        name="Aptos Display",
-        size=16,
-        bold=True,
-        color=PURPLE,
-    )
+def _parse_date(value):
+    return date.fromisoformat(value) if value else None
 
 
-def _style_header_row(ws, row_number, start_col, end_col):
-    fill = PatternFill("solid", fgColor=PURPLE)
+def _fit_to_page_width(ws):
+    ws.page_setup.orientation = "landscape"
+    ws.page_setup.fitToWidth = 1
+    ws.page_setup.fitToHeight = 0
+    ws.sheet_properties.pageSetUpPr.fitToPage = True
 
-    for col in range(start_col, end_col + 1):
-        cell = ws.cell(row=row_number, column=col)
-        cell.fill = fill
-        cell.font = Font(bold=True, color=WHITE)
+
+def _build_sheet(ws, title, details, columns, headers_row):
+    """Add the title, the detail lines and the heading row."""
+    ws["A1"] = title
+    ws["A1"].font = _font(size=16, bold=True, color=PURPLE)
+    ws.row_dimensions[1].height = 26
+
+    for row, text in enumerate(details, start=2):
+        ws.cell(row, 1, text).font = _font(color=GREY_TEXT)
+
+    for column, (heading, width) in enumerate(columns, start=1):
+        cell = ws.cell(headers_row, column, heading)
+        cell.font = _font(bold=True, color=WHITE)
+        cell.fill = PatternFill("solid", fgColor=PURPLE)
         cell.alignment = Alignment(
-            horizontal="center",
-            vertical="center",
-            wrap_text=True,
+            horizontal="center", vertical="center", wrap_text=True
         )
-        cell.border = Border(
-            bottom=Side(style="thin", color=BORDER_GREY)
-        )
+        ws.column_dimensions[get_column_letter(column)].width = width
 
-    ws.row_dimensions[row_number].height = 36
-
-
-def _finish_sheet(
-    ws,
-    headers_row,
-    data_start_row,
-    last_col,
-    widths,
-):
-    last_row = max(ws.max_row, data_start_row)
-
-    ws.freeze_panes = f"A{data_start_row}"
-    ws.auto_filter.ref = (
-        f"A{headers_row}:{get_column_letter(last_col)}{last_row}"
-    )
-
-    for col, width in enumerate(widths, start=1):
-        ws.column_dimensions[get_column_letter(col)].width = width
-
+    ws.row_dimensions[headers_row].height = 44
+    ws.freeze_panes = ws.cell(headers_row + 1, 2)
     ws.sheet_view.showGridLines = False
 
-    for row in ws.iter_rows(
-        min_row=data_start_row,
-        max_row=last_row,
-        max_col=last_col,
-    ):
-        for cell in row:
-            cell.alignment = Alignment(vertical="center")
+    _fit_to_page_width(ws)
 
 
-def create_main_workbook(
-    employee_results,
-    financial_year_start_year,
-    cutoff_date,
-    debug_mode,
-):
-    """Create the main YTD worksheet."""
+def _write_row(ws, row, values, left=(1,), bold=(), dividers=(), fill=None):
+    """Write one employee row."""
+    for column, value in enumerate(values, start=1):
+        cell = ws.cell(row, column, value)
+        cell.font = _font(bold=column in bold)
+        cell.number_format = DATE if isinstance(value, date) else HOURS
+        cell.alignment = Alignment(
+            horizontal="left" if column in left else "right",
+            vertical="center",
+        )
+        cell.border = Border(
+            bottom=Side(style="thin", color=BORDER_GREY),
+            left=(
+                Side(style="medium", color=PURPLE)
+                if column in dividers
+                else None
+            ),
+        )
+        if fill:
+            cell.fill = PatternFill("solid", fgColor=fill)
 
-    workbook = Workbook()
-    ws = workbook.active
-    ws.title = "YTD"
+    ws.row_dimensions[row].height = 21
 
-    # Workbook heading and metadata.
-    ws.merge_cells("A1:I1")
-    ws["A1"] = "Annual Leave — Year To Date"
-    _style_title(ws["A1"])
 
-    ws.merge_cells("A2:I2")
-    ws["A2"] = (
-        f"Financial year: {financial_year_start_year}/"
-        f"{financial_year_start_year + 1}"
-    )
+def _finish_sheet(ws, headers_row, column_count, row_count, empty_message):
+    if not row_count:
+        ws.cell(headers_row + 1, 1, empty_message).font = _font()
 
-    ws.merge_cells("A3:I3")
-    ws["A3"] = f"Calculated to: {cutoff_date:%d %B %Y}"
+    last_column = get_column_letter(column_count)
+    last_row = headers_row + max(row_count, 1)
+    ws.auto_filter.ref = f"A{headers_row}:{last_column}{last_row}"
 
-    ws.merge_cells("A4:I4")
-    ws["A4"] = (
-        f"Data source: "
-        f"{'TEST DATA' if debug_mode else 'LIVE PAYROLL DATA'}"
-    )
 
-    ws.merge_cells("A5:I5")
-    ws["A5"] = (
-        f"Generated: {datetime.now():%d %B %Y at %H:%M}"
-    )
+def ytd_row_values(employee):
+    """Return one employee's figures in YTD_COLUMNS order.
 
-    # Main employee table.
-    headers_row = 7
+    The page and the export both use this, so they always match.
+    """
+    estimate = employee["estimate"] or {}
 
-    headers = [
-        "Employee",
-        "Average Weekly Hours",
-        "Contractual Weekly Hours",
-        "Annual Entitlement (hrs)",
-        "Accrued So Far (hrs)",
-        "Holiday Taken (hrs)",
-        "Remaining — Full Year (hrs)",
-        "Remaining — Current Accrual (hrs)",
-        "Calculation Basis",
+    return [
+        employee["name"],
+        _parse_date(employee["start_date"]),
+        _parse_date(employee["date_left"]),
+        _blank_if_none(employee["contracted_weekly_hours"]),
+        _blank_if_none(employee["contracted_minimum_leave_hours"]),
+        estimate.get("basis", BLANK),
+        estimate.get("hours_worked", BLANK),
+        estimate.get("average_weekly_hours", BLANK),
+        estimate.get("leave_hours", BLANK),
+        estimate.get("book_ahead_hours", BLANK),
+        employee["hours_worked"],
+        employee["average_weekly_hours"],
+        employee["leave_accrued_hours"],
+        employee["leave_taken_hours"],
+        employee["accrued_remaining_hours"],
+        employee["carry_over_hours"],
     ]
 
-    for col, header in enumerate(headers, start=1):
-        ws.cell(headers_row, col, header)
 
-    _style_header_row(
+def _add_ytd_sheet(ws, employee_results, details):
+    headers_row = 8
+
+    _build_sheet(
         ws,
+        "Annual Leave: This Year",
+        details + [
+            "Estimate = based on the last full year of hours. Only shown for "
+            "staff with 1+ year. Actual = 12.07% of hours worked this year. "
+            "Allocate leave from the actual figures.",
+        ],
+        YTD_COLUMNS,
         headers_row,
-        1,
-        len(headers),
     )
 
-    data_start_row = headers_row + 1
-
-    for row_number, employee in enumerate(
-        employee_results,
-        start=data_start_row,
+    for first, last, text, colour in (
+        (6, 10, "ESTIMATE (planning only)", LIGHT_PURPLE),
+        (11, 16, "ACTUAL (this year)", DARK_PURPLE),
     ):
-        annual_entitlement = employee[
-            "contractual_yearly_entitlement_hours"
-        ]
+        ws.merge_cells(
+            start_row=7, end_row=7, start_column=first, end_column=last
+        )
+        cell = ws.cell(7, first, text)
+        cell.font = _font(bold=True, color=WHITE)
+        cell.fill = PatternFill("solid", fgColor=colour)
+        cell.alignment = Alignment(horizontal="center", vertical="center")
 
-        accrued = employee["current_fy_accrued_holiday"]
-        taken = employee["estimated_holiday_taken_hours"]
-        accrual_based = bool(employee["accrual_based"])
+    ws.row_dimensions[7].height = 20
 
-        values = [
-            employee["name"],
-            _hours(employee["effective_average_weekly_hours"]),
-            _hours(employee["contracted_weekly_hours"]),
-            _hours(annual_entitlement),
-            _hours(accrued),
-            _hours(taken),
-            _hours(annual_entitlement - taken),
-            _hours(accrued - taken),
-            "12.07% Accrual" if accrual_based else "Snapshot",
-        ]
-
-        for col, value in enumerate(values, start=1):
-            cell = ws.cell(row_number, col, value)
-
-            if col in range(2, 9):
-                cell.number_format = '0.0;[Red]-0.0'
-
-            # Highlight employees calculated using 12.07% accrual.
-            if accrual_based:
-                cell.fill = PatternFill(
-                    "solid",
-                    fgColor=ACCRUAL_FILL,
-                )
-
-        ws.row_dimensions[row_number].height = 21
-
-    if not employee_results:
-        ws.cell(
-            data_start_row,
-            1,
-            "No included employees for this calculation.",
+    for row, employee in enumerate(employee_results, start=headers_row + 1):
+        _write_row(
+            ws,
+            row,
+            ytd_row_values(employee),
+            bold=(9, 13, 15),
+            dividers=(6, 11),
+            fill=LEAVER_FILL if employee["has_left"] else None,
         )
 
     _finish_sheet(
         ws,
         headers_row,
-        data_start_row,
-        len(headers),
-        [
-            30,  # Employee
-            20,  # Average weekly hours
-            24,  # Contractual weekly hours
-            22,  # Annual entitlement
-            21,  # Accrued so far
-            20,  # Holiday taken
-            25,  # Remaining full year
-            30,  # Remaining current accrual
-            22,  # Calculation basis
-        ],
+        len(YTD_COLUMNS),
+        len(employee_results),
+        "No included employees for this calculation.",
     )
 
-    return workbook
 
-
-def create_excluded_workbook(
-    excluded_employee_log,
-    financial_year_start_year,
-    cutoff_date,
-    debug_mode,
-):
-    """Create the excluded employees worksheet."""
-
-    workbook = Workbook()
-    ws = workbook.active
-    ws.title = "Excluded Employees"
-
-    ws.merge_cells("A1:D1")
-    ws["A1"] = "Annual Leave — Excluded Employees"
-    _style_title(ws["A1"])
-
-    ws.merge_cells("A2:D2")
-    ws["A2"] = (
-        f"Financial year: {financial_year_start_year}/"
-        f"{financial_year_start_year + 1}"
-    )
-
-    ws.merge_cells("A3:D3")
-    ws["A3"] = f"Calculated to: {cutoff_date:%d %B %Y}"
-
-    ws.merge_cells("A4:D4")
-    ws["A4"] = (
-        f"Data source: "
-        f"{'TEST DATA' if debug_mode else 'LIVE PAYROLL DATA'}"
-    )
-
-    ws.merge_cells("A5:D5")
-    ws["A5"] = (
-        f"Generated: {datetime.now():%d %B %Y at %H:%M}"
-    )
-
+def _add_estimates_sheet(ws, employee_results, details):
     headers_row = 7
 
-    headers = [
-        "Employee",
-        "Exclusion Reason",
-        "Start Date",
-        "End Date",
-    ]
-
-    for col, header in enumerate(headers, start=1):
-        ws.cell(headers_row, col, header)
-
-    _style_header_row(
+    _build_sheet(
         ws,
+        "Annual Leave: Estimates (planning only)",
+        details + [
+            "Tell staff: this is only an estimate, based on your past hours. "
+            "Your actual leave builds up at 12.07% of the hours you work, "
+            "and may be higher or lower.",
+        ],
+        ESTIMATE_COLUMNS,
         headers_row,
-        1,
-        len(headers),
     )
 
-    data_start_row = headers_row + 1
+    # Leavers do not need an estimate for the year ahead.
+    employees = [item for item in employee_results if not item["has_left"]]
 
-    for row_number, excluded in enumerate(
-        excluded_employee_log,
-        start=data_start_row,
-    ):
-        values = [
-            excluded.get("name", ""),
-            excluded.get("reason", ""),
-            excluded.get("start_date", ""),
-            excluded.get("end_date") or "Ongoing",
-        ]
-
-        for col, value in enumerate(values, start=1):
-            ws.cell(row_number, col, value)
-
-        ws.row_dimensions[row_number].height = 21
-
-    if not excluded_employee_log:
-        ws.cell(
-            data_start_row,
-            1,
-            "No employees were excluded.",
+    for row, employee in enumerate(employees, start=headers_row + 1):
+        estimate = employee["estimate"] or {}
+        _write_row(
+            ws,
+            row,
+            [
+                employee["name"],
+                _parse_date(employee["start_date"]),
+                estimate.get("basis", BLANK),
+                estimate.get("hours_worked", BLANK),
+                estimate.get("holiday_taken_hours", BLANK),
+                estimate.get("average_weekly_hours", BLANK),
+                estimate.get("leave_hours", BLANK),
+                estimate.get("book_ahead_hours", BLANK),
+            ],
+            bold=(7, 8),
         )
 
     _finish_sheet(
         ws,
         headers_row,
-        data_start_row,
-        len(headers),
-        [
-            30,
-            45,
-            18,
-            18,
-        ],
+        len(ESTIMATE_COLUMNS),
+        len(employees),
+        "No included employees for this calculation.",
     )
 
-    return workbook
+
+def _add_excluded_sheet(ws, excluded_employee_log, details):
+    headers_row = 7
+
+    _build_sheet(
+        ws,
+        "Annual Leave: Excluded Employees",
+        details + [
+            "Special cases that fall in this financial year. "
+            "Work these out by hand.",
+        ],
+        EXCLUDED_COLUMNS,
+        headers_row,
+    )
+
+    for row, excluded in enumerate(
+        excluded_employee_log, start=headers_row + 1
+    ):
+        _write_row(
+            ws,
+            row,
+            [
+                excluded["name"],
+                excluded["reason"],
+                _parse_date(excluded["start_date"]),
+                _parse_date(excluded["end_date"]) or "Ongoing",
+            ],
+            left=(1, 2),
+        )
+
+    _finish_sheet(
+        ws,
+        headers_row,
+        len(EXCLUDED_COLUMNS),
+        len(excluded_employee_log),
+        "No employees were excluded.",
+    )
+
+
+def _add_how_it_works_sheet(ws):
+    if settings.ROUND_LEAVE_EACH_PAYROLL:
+        rounding = (
+            "Leave is rounded to the nearest hour on each payroll, "
+            "then added up."
+        )
+    else:
+        rounding = (
+            "Leave is added up exactly, then rounded up once to the next hour."
+        )
+
+    ws["A1"] = "How It Works"
+    ws["A1"].font = _font(size=16, bold=True, color=PURPLE)
+    ws.column_dimensions["A"].width = 30
+    ws.column_dimensions["B"].width = 110
+    ws.sheet_view.showGridLines = False
+    _fit_to_page_width(ws)
+
+    for row, (label, text) in enumerate((
+        ("Leave Accrued", f"{HOLIDAY_ACCRUAL_RATE:.2%} of the hours worked "
+         "this financial year. This is the real figure."),
+        ("Rounding", rounding),
+        ("Accrued Remaining", "Leave Accrued minus Leave Taken. "
+         "Carry-over is separate and is not included."),
+        ("Leave Taken", "Holiday pay divided by hourly rate."),
+        ("Estimated Leave", "The same sum on a past full year of hours. "
+         "For planning only."),
+        ("Based On", "Full fin year = employed for all of the last financial "
+         "year. Past 12 months = 1+ year of service, using the last 12 "
+         "payrolls. A dash means under 1 year, or not enough payrolls "
+         "loaded."),
+        ("80% Of Estimated Leave", f"Guide only: staff with 1+ year can "
+         f"usually book up to {BOOK_AHEAD_SHARE:.0%} of their estimate, "
+         "case by case."),
+        ("Contracted Minimum Leave", f"Contracted weekly hours x "
+         f"{ANNUAL_HOLIDAY_WEEKS} for the full year, reduced for anyone who "
+         "joined or left during it. At the end of the year, or when they "
+         "leave, fixed-hours staff get this or Leave Accrued, whichever is "
+         "higher."),
+        ("Average Weekly Hours", "Counts paid holiday as well as hours "
+         "worked."),
+        ("Grey rows", "Employees who have left."),
+    ), start=3):
+        ws.cell(row, 1, label).font = _font(bold=True)
+        ws.cell(row, 2, text).font = _font()
+        for column in (1, 2):
+            ws.cell(row, column).alignment = Alignment(
+                vertical="top", wrap_text=True
+            )
+        ws.row_dimensions[row].height = 42 if len(text) > 200 else (
+            30 if len(text) > 115 else 18
+        )
 
 
 def export_ytd_workbooks(
@@ -322,70 +363,40 @@ def export_ytd_workbooks(
     cutoff_date,
     debug_mode,
 ):
-    """
-    Export one Excel workbook containing two worksheets:
-    1. YTD
-    2. Excluded Employees
-    """
+    """Export one workbook: This Year, Estimates, Excluded, How It Works."""
 
     output_directory = Path(output_directory)
-    output_directory.mkdir(
-        parents=True,
-        exist_ok=True,
+    output_directory.mkdir(parents=True, exist_ok=True)
+
+    last_payroll = _parse_date(
+        employee_results[0]["last_payroll_date"] if employee_results else None
     )
 
-    # Create the main workbook.
-    workbook = create_main_workbook(
-        employee_results,
-        financial_year_start_year,
-        cutoff_date,
-        debug_mode,
-    )
+    details = [
+        f"Financial year: {financial_year_start_year}/"
+        f"{financial_year_start_year + 1}",
+        f"Calculated to: {cutoff_date:%d %B %Y}. Last payroll loaded: "
+        + (f"{last_payroll:%d %B %Y}" if last_payroll else "none this year"),
+        f"Data source: "
+        f"{'TEST DATA' if debug_mode else 'LIVE PAYROLL DATA'}. "
+        f"Generated: {datetime.now():%d %B %Y at %H:%M}",
+    ]
 
-    # Create the excluded worksheet separately, then copy it
-    # into the main workbook.
-    excluded_workbook = create_excluded_workbook(
+    workbook = Workbook()
+    this_year = workbook.active
+    this_year.title = "This Year"
+
+    _add_ytd_sheet(this_year, employee_results, details)
+    _add_estimates_sheet(
+        workbook.create_sheet("Estimates"), employee_results, details
+    )
+    _add_excluded_sheet(
+        workbook.create_sheet("Excluded Employees"),
         excluded_employee_log,
-        financial_year_start_year,
-        cutoff_date,
-        debug_mode,
+        details,
     )
+    _add_how_it_works_sheet(workbook.create_sheet("How It Works"))
 
-    source = excluded_workbook["Excluded Employees"]
-    target = workbook.create_sheet("Excluded Employees")
-
-    for row in source.iter_rows():
-        for source_cell in row:
-            target_cell = target.cell(
-                row=source_cell.row,
-                column=source_cell.column,
-                value=source_cell.value,
-            )
-
-            if source_cell.has_style:
-                target_cell._style = source_cell._style
-
-            if source_cell.number_format:
-                target_cell.number_format = source_cell.number_format
-
-            if source_cell.hyperlink:
-                target_cell._hyperlink = source_cell.hyperlink
-
-            if source_cell.comment:
-                target_cell.comment = source_cell.comment
-
-    # Copy column widths and row heights.
-    for column, dimension in source.column_dimensions.items():
-        target.column_dimensions[column].width = dimension.width
-
-    for row_number, dimension in source.row_dimensions.items():
-        target.row_dimensions[row_number].height = dimension.height
-
-    target.freeze_panes = source.freeze_panes
-    target.auto_filter.ref = source.auto_filter.ref
-    target.sheet_view.showGridLines = False
-
-    # Save a single workbook.
     output_path = output_directory / "Annual_Leave_YTD.xlsx"
     workbook.save(output_path)
 

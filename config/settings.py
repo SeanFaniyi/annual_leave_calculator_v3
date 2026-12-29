@@ -18,5 +18,6 @@ def getFilePath(TEST_INFO_SHEET):
 DEBUG_MODE = True
 FILE_PATH = getFilePath(TEST_INFO_SHEET=DEBUG_MODE)
 
-
-
+# True  = round leave to the nearest hour on each payroll (regulation 15B).
+# False = add up the exact figures and round up once at the end.
+ROUND_LEAVE_EACH_PAYROLL = True

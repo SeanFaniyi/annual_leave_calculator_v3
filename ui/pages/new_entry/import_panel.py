@@ -8,11 +8,17 @@ from PyQt6.QtWidgets import (
 )
 
 from ui.pages.utils import select_file
-from ingestion import payroll_parser, metric_appender, staff_info_formatter
+from ingestion import (
+    import_checks,
+    payroll_parser,
+    metric_appender,
+    staff_info_formatter
+)
 from ui.pages.new_entry.preview_panel import PreviewPanel
 from pathlib import Path
 from ui.signals import log_msg_bus
 from datetime import date
+from database.backup import backup_database
 from database.month_handler import save_month
 
 class ImportPanel(QFrame):
@@ -223,6 +229,16 @@ class ImportPanel(QFrame):
                 payroll_end_date
             )
 
+            # Checked last so these stay at the bottom of the log.
+            import_checks.warn_about_wrong_month(
+                records[1],
+                staff_info_formatter.read_payroll_month(
+                    self.config["basic_path"]
+                ),
+                payroll_end_date
+            )
+            import_checks.warn_about_existing_month(payroll_end_date)
+
             # Only keep the month once every step has worked.
             self.staff_dict = staff_dict
             self.payroll_end_date = payroll_end_date
@@ -239,6 +255,10 @@ class ImportPanel(QFrame):
         # import_panel.py
 
         try:
+            backup_path = backup_database("before_save")
+
+            if backup_path:
+                log_msg_bus.info(f"Database backed up: {backup_path.name}")
 
             save_month(
                 self.staff_dict,

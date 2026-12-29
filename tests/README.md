@@ -9,8 +9,8 @@ the annual-leave calculation engine.
 - `json_importer.py` — creates payroll months and payroll records from those
   profiles. The seed changes generated payroll variation, not the people.
 - `test_runner.py` — runs the real calculation engine and checks its results.
-- `expected_results.py` — fixed regression values for six example employees
-  and the two special-case exclusions.
+- `golden/` — small worked examples with answers calculated by hand.
+- `expected_results.py` — old values from the previous rules. Not used.
 
 The test database (`test.db`) is created automatically. It is disposable and
 is not included in this folder.
@@ -35,29 +35,22 @@ Run several seeds:
 python tests/test_runner.py --seeds 612672 224831 284731
 ```
 
-The standard seed is `612672`. Only that seed uses the fixed golden results.
-Other seeds still run the employee-count, calculation, high-hours and
-repeatability checks.
+The standard seed is `612672`. Every seed runs the same checks.
 
 ## What the checks mean
 
-1. **Employee list:** all 33 configured employees appear exactly once,
-   either in the included results or the exclusion log.
-2. **Calculation checks:** the results contain valid numbers and the basic
-   entitlement, accrual and remaining-hours arithmetic reconciles.
-3. **High-hours check:** Michael Brown's weekly average is above 48 hours and
-   his entitlement is not capped at 48.
-4. **Golden results:** six saved results are compared against the standard
-   seed. These are regression baselines for the current engine and fixture.
+1. **Employee list:** everyone employed this financial year appears exactly
+   once, either in the results or the exclusion log.
+2. **Calculation checks:** hours, leave accrued, leave taken and remaining are
+   worked out again from the database and compared with the engine.
+3. **Estimate checks:** only staff with 1+ year have an estimate, and it uses
+   the right period.
+4. **High-hours check:** Michael Brown's weekly average is above 48 hours.
 5. **Repeatability:** rebuilding the database with the same seed gives the
    same calculation results.
 
-## Important note about expected results
-
-Golden results are useful for catching accidental changes. They are not a
-substitute for checking the underlying payroll policy. If a business rule
-changes, verify the new expected answer independently before updating
-`expected_results.py`. Do not simply copy a new result from a failed run.
+If a business rule changes, work out the new expected answer by hand before
+changing a test. Do not simply copy a new result from a failed run.
 
 ## Dependencies
 

@@ -15,15 +15,13 @@ python -m unittest discover -s tests/golden -v
 The tests import `ingestion.calculate_metrics`, so keep this folder inside the
 project's existing `tests/` directory.
 
-## Important
+## What they cover
 
-The tests deliberately patch the engine's three data-loading functions. This
-keeps each scenario small and makes its inputs visible in the test itself.
+- Leave accrues at 12.07% of this year's hours, for everyone
+- Rounding on each payroll
+- Estimates: full financial year, past 12 months, or none
+- Contracted minimum leave for fixed-hours staff
+- Leavers, starters and special cases
 
-Some tests may initially fail against the current engine. That is useful: a
-golden test is supposed to expose a mismatch between the agreed business rule
-and the implementation. In particular, the zero-hours snapshot and uncapped
-hours scenarios are included because those rules have been explicitly agreed.
-
-Financial years are 1 April to 31 March. Test dates are fixed and do not depend
-on today's date.
+Answers are worked out by hand in each test. Financial years are 1 April to
+31 March, and the dates are fixed, so the tests do not depend on today's date.

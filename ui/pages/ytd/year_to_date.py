@@ -4,7 +4,6 @@ from datetime import date
 from PyQt6.QtWidgets import (
     QFrame,
     QVBoxLayout,
-    QHBoxLayout,
     QFileDialog,
     QMessageBox,
 )
@@ -40,14 +39,15 @@ class YearToDatePage(QFrame):
         self.preview_panel = PreviewPanel()
         self.log_panel = LogPanel()
 
-        self.bottom_layout = QHBoxLayout()
-        self.bottom_layout.addWidget(self.preview_panel)
-        self.bottom_layout.addWidget(self.log_panel)
+        # The table needs the full width, so the log sits underneath it.
+        self.bottom_layout = QVBoxLayout()
+        self.bottom_layout.addWidget(self.preview_panel, 3)
+        self.bottom_layout.addWidget(self.log_panel, 1)
 
         self.status_bar = StatusBar()
 
         self.layout.addWidget(self.period_panel)
-        self.layout.addLayout(self.bottom_layout)
+        self.layout.addLayout(self.bottom_layout, 1)
         self.layout.addWidget(self.status_bar)
 
         self.period_panel.calculate_button.clicked.connect(self.calculate_ytd)
@@ -97,6 +97,8 @@ class YearToDatePage(QFrame):
                 f"Calculation complete: {len(self.employee_results)} employees included."
             )
 
+            self.log_last_payroll()
+
             if self.excluded_employee_log:
                 log_msg_bus.warning(
                     f"{len(self.excluded_employee_log)} employee(s) excluded from the results:"
@@ -123,6 +125,21 @@ class YearToDatePage(QFrame):
 
         finally:
             self.period_panel.calculate_button.setEnabled(True)
+
+    def log_last_payroll(self):
+        """Say how up to date the figures are."""
+        if not self.employee_results:
+            return
+
+        last_payroll = self.employee_results[0]["last_payroll_date"]
+
+        if last_payroll:
+            log_msg_bus.info(f"Includes payrolls up to {last_payroll}.")
+        else:
+            log_msg_bus.warning(
+                "No payrolls are loaded for this financial year yet, "
+                "so nobody has accrued any leave."
+            )
 
     def export_ytd(self):
         """Export the latest successful calculation without running it again."""
@@ -160,9 +177,11 @@ class YearToDatePage(QFrame):
             QMessageBox.information(
                 self,
                 "Export complete",
-                "The Excel workbook has been created with two worksheets:\n\n"
-                "YTD — included employees\n"
-                "Excluded Employees — excluded employees\n\n"
+                "The Excel workbook has been created with four worksheets:\n\n"
+                "This Year — estimates and actual leave\n"
+                "Estimates — to share with staff in April\n"
+                "Excluded Employees — to work out by hand\n"
+                "How It Works — what each column means\n\n"
                 f"File: {output_path.name}\n"
                 f"Location: {output_directory}",
             )

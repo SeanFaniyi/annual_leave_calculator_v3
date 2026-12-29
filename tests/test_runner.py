@@ -11,6 +11,7 @@ Run from the main project folder:
 import argparse
 import json
 import math
+import sqlite3
 import sys
 from datetime import date
 from pathlib import Path
@@ -84,6 +85,7 @@ def build_and_calculate(seed):
 
     # Your calculation engine selects the test database using DEBUG_MODE.
     settings.DEBUG_MODE = True
+    settings.ROUND_LEAVE_EACH_PAYROLL = True
 
     # Make sure the engine is configured to use the database we generated.
     check(
@@ -101,82 +103,91 @@ def build_and_calculate(seed):
 
 
 def check_employee_list(results, excluded):
-    """Check that all 33 fixture employees appear exactly once."""
+    """Check that everyone employed this year appears exactly once."""
+
+    start_year, cutoff_date = get_test_period()
+    year_start = date(start_year, 4, 1)
+
+    expected_names = {
+        person["name"]
+        for person in load_fixture()["employees"]
+        if date.fromisoformat(person["employment"]["start"]) <= cutoff_date
+        and (
+            not person["employment"].get("end")
+            or date.fromisoformat(person["employment"]["end"]) >= year_start
+        )
+    }
 
     names = [person["name"] for person in results]
     names += [person["name"] for person in excluded]
 
-    fixture_names = {
-        person["name"] for person in load_fixture()["employees"]
-    }
-
     check(
-        len(names) == 33,
-        f"Expected 33 employees in the results, found {len(names)}."
+        len(set(names)) == len(names),
+        "An employee appears more than once."
     )
 
     check(
-        len(set(names)) == 33,
-        "An employee is missing or appears more than once."
-    )
-
-    check(
-        set(names) == fixture_names,
-        "The results do not match the 33 employees in the fixture."
+        set(names) == expected_names,
+        "The results do not match the employees who worked this year: "
+        f"{sorted(set(names) ^ expected_names)}"
     )
 
 
 def check_calculation_rules(results):
-    """Check basic arithmetic and valid numbers for included employees."""
+    """Work the figures out again from the database and compare them."""
+
+    start_year, cutoff_date = get_test_period()
+
+    connection = sqlite3.connect(TEST_DATABASE)
+    rows = connection.execute(
+        """
+        SELECT employee_name, effective_hours, holiday_pay, expected_rate
+        FROM payroll_records
+        JOIN payroll_months ON payroll_months.id = payroll_month_id
+        WHERE cutoff_date BETWEEN ? AND ?
+        """,
+        (date(start_year, 4, 1).isoformat(), cutoff_date.isoformat()),
+    ).fetchall()
+    connection.close()
 
     for person in results:
         name = person["name"]
+        mine = [row for row in rows if row[0] == name]
 
-        number_fields = [
-            "effective_average_weekly_hours",
-            "contractual_yearly_entitlement_hours",
-            "current_fy_accrued_holiday",
-            "estimated_holiday_taken_hours",
-            "tracker_entitlement_hours",
-            "remaining_holiday_hours",
-        ]
+        # 12.07% of each payroll, rounded to the nearest hour.
+        accrued = sum(int(row[1] * 0.1207 + 0.5) for row in mine)
+        taken = sum(row[2] / row[3] for row in mine if row[3])
 
-        # Make sure none of the calculation results are NaN or infinite.
-        for field in number_fields:
+        for label, actual, expected in (
+            ("hours worked", person["hours_worked"],
+             sum(row[1] for row in mine)),
+            ("leave accrued", person["leave_accrued_hours"], accrued),
+            ("leave taken", person["leave_taken_hours"], taken),
+            ("accrued remaining", person["accrued_remaining_hours"],
+             accrued - taken),
+        ):
             check(
-                math.isfinite(person[field]),
-                f"{name}: {field} is not a valid number."
+                math.isfinite(actual) and abs(actual - expected) <= TOLERANCE,
+                f"{name}: {label} is {actual}, expected {expected}."
             )
 
-        entitlement = person["contractual_yearly_entitlement_hours"]
-        accrued = person["current_fy_accrued_holiday"]
-        tracker = person["tracker_entitlement_hours"]
-        taken = person["estimated_holiday_taken_hours"]
-        remaining = person["remaining_holiday_hours"]
-
-        check(entitlement >= 0, f"{name}: entitlement is negative.")
-        check(accrued >= 0, f"{name}: accrued holiday is negative.")
-
-        # Accrued holiday is based on actual hours in the current FY, while
-        # contractual entitlement is a snapshot based on the reference FY.
-        # They can legitimately differ, so do not assert accrued <= entitlement.
-
-        # Contracted staff track full entitlement.
-        # Accrual-based staff track the amount accrued so far.
-        if person["accrual_based"]:
-            expected_tracker = accrued
-        else:
-            expected_tracker = entitlement
+        start = date.fromisoformat(person["start_date"])
+        has_year = start.replace(year=start.year + 1) <= cutoff_date
+        estimate = person["estimate"]
 
         check(
-            abs(tracker - expected_tracker) <= TOLERANCE,
-            f"{name}: tracker entitlement does not reconcile."
+            bool(estimate) == has_year,
+            f"{name}: only staff with 1+ year should have an estimate."
         )
 
-        check(
-            abs(remaining - (tracker - taken)) <= TOLERANCE,
-            f"{name}: remaining holiday does not reconcile."
-        )
+        if estimate:
+            full_year = start <= date(start_year - 1, 4, 1)
+            check(
+                estimate["basis"] == (
+                    "Full fin year" if full_year else "Past 12 months"
+                ),
+                f"{name}: the estimate is based on the wrong period."
+            )
 
 
 def check_high_hours_employee(results):
@@ -192,28 +203,9 @@ def check_high_hours_employee(results):
         "Michael Brown was not included in the results."
     )
 
-    average_hours = person["effective_average_weekly_hours"]
-    contracted_hours = person["contracted_weekly_hours"] or 0
-
-    # The engine uses whichever is higher: average or contracted hours.
-    hours_used = max(average_hours, contracted_hours)
-
     check(
-        average_hours > 48,
+        person["estimate"]["average_weekly_hours"] > 48,
         "Michael Brown's average weekly hours did not exceed 48."
-    )
-
-    expected_entitlement = (
-        hours_used * engine.ANNUAL_HOLIDAY_WEEKS
-    )
-
-    actual_entitlement = (
-        person["contractual_yearly_entitlement_hours"]
-    )
-
-    check(
-        abs(actual_entitlement - expected_entitlement) <= TOLERANCE,
-        "The engine appears to be capping the high-hours employee at 48."
     )
 
 

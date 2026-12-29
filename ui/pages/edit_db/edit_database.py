@@ -17,6 +17,7 @@ from PyQt6.QtWidgets import (
 from PyQt6.QtCore import Qt
 
 from config import settings
+from database.backup import backup_database
 from database.month_handler import (
     get_database_path,
     get_all_months,
@@ -526,7 +527,7 @@ class EditDatabasePage(QFrame):
                 f"{selected_text}\n\n"
                 "This will permanently delete the payroll month "
                 "and all associated employee records.\n\n"
-                "This action cannot be undone."
+                "A backup of the database is saved first."
             ),
             QMessageBox.StandardButton.Yes
             | QMessageBox.StandardButton.Cancel,
@@ -544,6 +545,11 @@ class EditDatabasePage(QFrame):
         month_id = self.selected_month_id
 
         try:
+            backup_path = backup_database("before_delete")
+
+            if backup_path:
+                log_msg_bus.info(f"Database backed up: {backup_path.name}")
+
             cutoff_date = delete_month(month_id)
 
             log_msg_bus.success(

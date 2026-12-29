@@ -40,35 +40,50 @@ def regulate_columns(df: pandas.DataFrame) -> pandas.DataFrame:
 
 def read_payroll_file(file_path):
     """
-    Read a payroll report from either CSV or XLSX.
+    Read the employee rows of a payroll report from either CSV or XLSX.
+
+    Employees end at the "Total" row, however long the section below it is.
     """
 
     file_path = Path(file_path)
     extension = file_path.suffix.lower()
 
     if extension == ".csv":
-        return pandas.read_csv(
-            file_path,
-            skiprows=5,
-            skipfooter=32,
-            engine="python",
-            encoding="cp1252",
-            encoding_errors="replace"
-        )
+        def read(**options):
+            return pandas.read_csv(
+                file_path,
+                skiprows=5,
+                engine="python",
+                encoding="cp1252",
+                encoding_errors="replace",
+                **options
+            )
 
     elif extension == ".xlsx":
-        return pandas.read_excel(
-            file_path,
-            skiprows=5,
-            skipfooter=32,
-            engine="openpyxl",
-            sheet_name=0
-        )
+        def read(**options):
+            return pandas.read_excel(
+                file_path,
+                skiprows=5,
+                engine="openpyxl",
+                sheet_name=0,
+                **options
+            )
 
     else:
         raise ValueError(
             f"Unsupported file format: {file_path.suffix}"
         )
+
+    first_column = read(usecols=[0]).iloc[:, 0].astype(str)
+    is_total = first_column.str.strip().str.lower() == "total"
+
+    if not is_total.any():
+        raise ValueError(
+            f"No 'Total' row found in {file_path.name}, so the end of the "
+            "employee list is unknown. Nothing was imported."
+        )
+
+    return read(nrows=int(is_total.to_numpy().argmax()))
 
 
 def read_payroll_month(file_path):
@@ -89,7 +104,7 @@ def read_payroll_month(file_path):
         ) as file:
             lines = file.readlines()
 
-        return lines[2].strip()
+        return lines[2].split(",")[0].strip().strip('"')
 
     elif extension == ".xlsx":
         workbook = load_workbook(
