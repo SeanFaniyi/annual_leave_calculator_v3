@@ -5,6 +5,7 @@ from openpyxl import Workbook
 from openpyxl.styles import Font, PatternFill, Alignment
 
 from config import settings
+from database.schema import Schema
 from ui.signals import log_msg_bus as signal
 from datetime import date
 
@@ -34,6 +35,9 @@ def get_connection(db_path=None):
     connection = sqlite3.connect(db_path)
     connection.row_factory = sqlite3.Row
     connection.execute("PRAGMA foreign_keys = ON")
+
+    # A new computer starts with no database, so create the tables.
+    Schema(connection).create_tables()
 
     return connection
 

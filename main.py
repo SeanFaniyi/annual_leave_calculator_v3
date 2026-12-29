@@ -3,6 +3,7 @@ import requests
 import socket  
 import sqlite3
 
+from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import QApplication
 from ui.main_window import MainWindow
 from database.schema import Schema
@@ -20,6 +21,8 @@ if __name__ == "__main__":
 
     # Launch MainWindow
     app = QApplication(sys.argv)
+    app.styleHints().setColorScheme(Qt.ColorScheme.Light)
+
     window = MainWindow()
     window.show()
 
