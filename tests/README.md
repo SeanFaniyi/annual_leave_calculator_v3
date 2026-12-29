@@ -10,7 +10,6 @@ the annual-leave calculation engine.
   profiles. The seed changes generated payroll variation, not the people.
 - `test_runner.py` — runs the real calculation engine and checks its results.
 - `golden/` — small worked examples with answers calculated by hand.
-- `expected_results.py` — old values from the previous rules. Not used.
 
 The test database (`test.db`) is created automatically. It is disposable and
 is not included in this folder.
